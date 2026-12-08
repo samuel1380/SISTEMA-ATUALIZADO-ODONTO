@@ -445,6 +445,11 @@ let TrabalhoService = TrabalhoService_1 = class TrabalhoService {
             trabalho.dataConclusao = null;
             trabalho.dataHoraEnvio = null;
         }
+        if (trabalhoDB.ocultoConcluido &&
+            trabalhoDB.status === trabalho_entity_1.StatusTrabalho.MAQUIAGEM &&
+            novoStatus !== trabalho_entity_1.StatusTrabalho.MAQUIAGEM) {
+            trabalho.ocultoConcluido = false;
+        }
         const historicoNovo = await this.historicoStatusTrabalhoService.cadastrarHistoricoStatusTrabalho(currentUser, idTrabalho, trabalhoDB.status, trabalhoStatusEditarDto.status);
         trabalhoDB.historicoStatusTrabalho.push(historicoNovo);
         const trabalhoAtualizado = Object.assign(trabalhoDB, trabalho);

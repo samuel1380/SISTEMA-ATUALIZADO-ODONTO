@@ -590,6 +590,14 @@ export class TrabalhoService {
       trabalho.dataHoraEnvio = null;
     }
 
+    if (
+      trabalhoDB.ocultoConcluido &&
+      trabalhoDB.status === StatusTrabalho.MAQUIAGEM &&
+      novoStatus !== StatusTrabalho.MAQUIAGEM
+    ) {
+      trabalho.ocultoConcluido = false;
+    }
+
     const historicoNovo = await this.historicoStatusTrabalhoService.cadastrarHistoricoStatusTrabalho(currentUser, idTrabalho, trabalhoDB.status, trabalhoStatusEditarDto.status);
     trabalhoDB.historicoStatusTrabalho.push(historicoNovo);
     
