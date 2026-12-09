@@ -69,11 +69,21 @@ export class TrabalhoRepository {
 
   async buscarTrabalhosConcluidos(status: StatusTrabalho[], idEmpresa?: number, dataInicio?: string, dataFim?: string, incluirOcultos = false) {
     const where: any = {
-      // idEmpresa,
       ativo: true,
       status: In(status),
-      // dataConclusao: Between(new Date(dataInicio), new Date(dataFim)),
     };
+
+    if (idEmpresa && !Number.isNaN(idEmpresa) && idEmpresa > 0) {
+      where.idEmpresa = idEmpresa;
+    }
+
+    if (dataInicio && dataFim) {
+      const inicioDate = new Date(dataInicio);
+      const fimDate = new Date(dataFim);
+      if (!Number.isNaN(inicioDate.getTime()) && !Number.isNaN(fimDate.getTime())) {
+        where.dataConclusao = Between(this.getInicioDia(inicioDate), this.getFimDia(fimDate));
+      }
+    }
 
     if (!incluirOcultos) {
       where.ocultoConcluido = Raw(alias => `(${alias} IS NULL OR ${alias} = 0)`);
@@ -225,7 +235,28 @@ export class TrabalhoRepository {
   }
 
   async buscarTrabalhosPendentes() {
-    return await this.trabalhoRepository.find({ where: { status: StatusTrabalho.PENDENTE } });
+    return await this.trabalhoRepository.find({
+      where: { status: StatusTrabalho.PENDENTE },
+      order: { ordem: 'ASC', idTrabalho: 'ASC' },
+    });
+  }
+
+  /** Busca apenas IDs de trabalhos ativos/não finalizados nos status informados que ainda não possuem fatura vinculada. */
+  async buscarIdsTrabalhosSemFatura(status: StatusTrabalho[]): Promise<number[]> {
+    if (!status || status.length === 0) return [];
+    const rows = await this.trabalhoRepository
+      .createQueryBuilder('t')
+      .select('t.idTrabalho', 'idTrabalho')
+      .leftJoin('t.ordemServico', 'os')
+      .where('t.ativo = :ativo', { ativo: true })
+      .andWhere('(t.finalizado IS NULL OR t.finalizado = 0)')
+      .andWhere('t.status IN (:...status)', { status })
+      .andWhere('(os.idOrdemServico IS NULL OR os.idFatura IS NULL)')
+      .getRawMany<{ idTrabalho: number }>();
+
+    return rows
+      .map((r) => Number(r.idTrabalho))
+      .filter((id) => !Number.isNaN(id) && id > 0);
   }
 
   async atualizaOrdem(idTrabalho: number, ordem: number) {

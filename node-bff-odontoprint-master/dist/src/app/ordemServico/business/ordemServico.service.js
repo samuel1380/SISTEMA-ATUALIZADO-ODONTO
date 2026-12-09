@@ -22,12 +22,21 @@ let OrdemServicoService = class OrdemServicoService {
         this.ordemServicoRepository = ordemServicoRepository;
     }
     async buscarPorIdTrabalhos(idTrabalhos) {
-        if (idTrabalhos.length === 0)
+        const idsUnicos = [...new Set(idTrabalhos.filter((id) => id != null))];
+        if (idsUnicos.length === 0)
             return [];
-        return this.ordemServicoRepository.find({
-            where: { idTrabalho: (0, typeorm_2.In)(idTrabalhos) },
-            relations: ['itens'],
-        });
+        const resultado = [];
+        const CHUNK_SIZE = 500;
+        for (let i = 0; i < idsUnicos.length; i += CHUNK_SIZE) {
+            const chunk = idsUnicos.slice(i, i + CHUNK_SIZE);
+            const ordens = await this.ordemServicoRepository
+                .createQueryBuilder('os')
+                .leftJoinAndSelect('os.itens', 'itens')
+                .where('os.idTrabalho IN (:...ids)', { ids: chunk })
+                .getMany();
+            resultado.push(...ordens);
+        }
+        return resultado;
     }
     async cadastrar(currentUser, ordensServico) {
         return this.ordemServicoRepository.save(ordensServico);

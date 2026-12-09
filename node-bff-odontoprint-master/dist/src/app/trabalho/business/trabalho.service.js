@@ -79,6 +79,7 @@ let TrabalhoService = TrabalhoService_1 = class TrabalhoService {
         this.osItemRepository = osItemRepository;
         this.trabalhoMotivoRepository = trabalhoMotivoRepository;
         this.motivoRepository = motivoRepository;
+        this.recalculandoValoresEnviados = false;
     }
     async emitirEventosTrabalhoEnviado() {
         const trabalhos = await this.trabalhoRepository.buscarTrabalhos([trabalho_entity_1.StatusTrabalho.ENVIADO, trabalho_entity_1.StatusTrabalho.ENVIADO_PROVA]);
@@ -572,44 +573,43 @@ let TrabalhoService = TrabalhoService_1 = class TrabalhoService {
         return { idTrabalho, ocultoConcluido: novoValor };
     }
     async buscarRelatorio(idEmpresa, statusTrabalho, dataInicio, dataFim) {
-        var _a, e_1, _b, _c;
+        var _a;
         if (statusTrabalho.length == 0) {
             statusTrabalho = [trabalho_entity_1.StatusTrabalho.ENVIADO, trabalho_entity_1.StatusTrabalho.ENVIADO_PROVA];
         }
         const trabalhos = await this.trabalhoRepository.buscarRelatorio(idEmpresa, statusTrabalho, dataInicio, dataFim);
+        const idsTrabalhos = trabalhos
+            .map((t) => t.idTrabalho)
+            .filter((id) => id != null);
+        const [ordensServico, baixas] = await Promise.all([
+            this.ordemServicoService.buscarPorIdTrabalhos(idsTrabalhos),
+            this.devolucaoComponenteService.buscarHistoricoBaixas(idEmpresa, dataInicio, dataFim),
+        ]);
+        const osPorTrabalho = new Map();
+        for (const os of ordensServico) {
+            if ((os === null || os === void 0 ? void 0 : os.idTrabalho) != null && !osPorTrabalho.has(os.idTrabalho)) {
+                osPorTrabalho.set(os.idTrabalho, os);
+            }
+        }
         const faturados = [];
         const retrabalhos = [];
         const bonificados = [];
-        try {
-            for (var _d = true, trabalhos_1 = __asyncValues(trabalhos), trabalhos_1_1; trabalhos_1_1 = await trabalhos_1.next(), _a = trabalhos_1_1.done, !_a; _d = true) {
-                _c = trabalhos_1_1.value;
-                _d = false;
-                const trabalho = _c;
-                const ordemServico = await this.ordemServicoService.buscarPorIdTrabalho(trabalho.idTrabalho);
-                trabalho.ordemServico = ordemServico;
-                const isRetrabalho = !!trabalho.retrabalho;
-                const isBonificacao = !!trabalho.bonificacao;
-                const temMotivos = trabalho.trabalhoMotivos && trabalho.trabalhoMotivos.length > 0;
-                const isRetrabalhoEfetivo = isRetrabalho || (temMotivos && !isBonificacao);
-                if (isBonificacao) {
-                    bonificados.push(trabalho);
-                }
-                else if (isRetrabalhoEfetivo) {
-                    retrabalhos.push(trabalho);
-                }
-                else {
-                    faturados.push(trabalho);
-                }
+        for (const trabalho of trabalhos) {
+            trabalho.ordemServico = (_a = osPorTrabalho.get(trabalho.idTrabalho)) !== null && _a !== void 0 ? _a : null;
+            const isRetrabalho = !!trabalho.retrabalho;
+            const isBonificacao = !!trabalho.bonificacao;
+            const temMotivos = trabalho.trabalhoMotivos && trabalho.trabalhoMotivos.length > 0;
+            const isRetrabalhoEfetivo = isRetrabalho || (temMotivos && !isBonificacao);
+            if (isBonificacao) {
+                bonificados.push(trabalho);
+            }
+            else if (isRetrabalhoEfetivo) {
+                retrabalhos.push(trabalho);
+            }
+            else {
+                faturados.push(trabalho);
             }
         }
-        catch (e_1_1) { e_1 = { error: e_1_1 }; }
-        finally {
-            try {
-                if (!_d && !_a && (_b = trabalhos_1.return)) await _b.call(trabalhos_1);
-            }
-            finally { if (e_1) throw e_1.error; }
-        }
-        const baixas = await this.devolucaoComponenteService.buscarHistoricoBaixas(idEmpresa, dataInicio, dataFim);
         return {
             faturados,
             retrabalhos,
@@ -618,15 +618,19 @@ let TrabalhoService = TrabalhoService_1 = class TrabalhoService {
         };
     }
     async ordenatrabalhos(idEmpresa, idtrabalhos) {
-        var _a, e_2, _b, _c;
+        var _a, e_1, _b, _c;
         const trabalhosPendente = await this.buscarTrabalhosPendentesPorIdEmpresa(idEmpresa);
-        const ordemTrabalhoPendente = trabalhosPendente.map(trabalho => trabalho.ordem).sort();
+        const ordemTrabalhoPendente = trabalhosPendente
+            .map(trabalho => Number(trabalho.ordem))
+            .sort((a, b) => a - b);
         const trabalhosOrdenados = idtrabalhos.reduce((previosValue, currentValue, currentIndex) => {
-            const ordem = {
-                idTrabalho: currentValue,
-                ordem: ordemTrabalhoPendente[currentIndex]
-            };
-            previosValue.push(ordem);
+            const novaOrdem = ordemTrabalhoPendente[currentIndex];
+            if (novaOrdem !== undefined && !Number.isNaN(novaOrdem)) {
+                previosValue.push({
+                    idTrabalho: currentValue,
+                    ordem: novaOrdem
+                });
+            }
             return previosValue;
         }, []);
         try {
@@ -637,12 +641,12 @@ let TrabalhoService = TrabalhoService_1 = class TrabalhoService {
                 await this.atualizaOrdem(trabalho.idTrabalho, trabalho.ordem);
             }
         }
-        catch (e_2_1) { e_2 = { error: e_2_1 }; }
+        catch (e_1_1) { e_1 = { error: e_1_1 }; }
         finally {
             try {
                 if (!_d && !_a && (_b = trabalhosOrdenados_1.return)) await _b.call(trabalhosOrdenados_1);
             }
-            finally { if (e_2) throw e_2.error; }
+            finally { if (e_1) throw e_1.error; }
         }
         return await this.buscarTrabalhosPendentes(idEmpresa);
     }
@@ -656,22 +660,35 @@ let TrabalhoService = TrabalhoService_1 = class TrabalhoService {
         return this.trabalhoRepository.atualizaOrdem(idTrabalho, ordem);
     }
     async recalcularValorTrabalhosEnviados(currentUser) {
-        var _a, e_3, _b, _c;
-        const trabalhosEnviados = await this.trabalhoRepository.buscarTrabalhos([trabalho_entity_1.StatusTrabalho.ENVIADO, trabalho_entity_1.StatusTrabalho.ENVIADO_PROVA]);
-        try {
-            for (var _d = true, trabalhosEnviados_1 = __asyncValues(trabalhosEnviados), trabalhosEnviados_1_1; trabalhosEnviados_1_1 = await trabalhosEnviados_1.next(), _a = trabalhosEnviados_1_1.done, !_a; _d = true) {
-                _c = trabalhosEnviados_1_1.value;
-                _d = false;
-                const trabalho = _c;
-                await this.atualizaOrdemServico(currentUser, trabalho.idTrabalho);
-            }
+        var _a, _b;
+        if (this.recalculandoValoresEnviados) {
+            this.logger.warn('Recálculo global de trabalhos enviados já está em andamento; ignorando disparo concorrente.');
+            return { ignorado: true, motivo: 'Recálculo já em andamento.' };
         }
-        catch (e_3_1) { e_3 = { error: e_3_1 }; }
-        finally {
-            try {
-                if (!_d && !_a && (_b = trabalhosEnviados_1.return)) await _b.call(trabalhosEnviados_1);
+        this.recalculandoValoresEnviados = true;
+        const usuarioRecalculo = ((_a = currentUser === null || currentUser === void 0 ? void 0 : currentUser.user) === null || _a === void 0 ? void 0 : _a.idUsuario) ? currentUser : { user: { idUsuario: 1 } };
+        try {
+            const resultadoFaturas = await this.faturaService.recalcularFaturasEmAberto();
+            const idsSemFatura = await this.trabalhoRepository.buscarIdsTrabalhosSemFatura([
+                trabalho_entity_1.StatusTrabalho.ENVIADO,
+                trabalho_entity_1.StatusTrabalho.ENVIADO_PROVA,
+            ]);
+            const CHUNK_SIZE = 50;
+            for (let i = 0; i < idsSemFatura.length; i += CHUNK_SIZE) {
+                const chunk = idsSemFatura.slice(i, i + CHUNK_SIZE);
+                await this.atualizarPrecosOrdemServicoEmLote(usuarioRecalculo, 0, chunk);
             }
-            finally { if (e_3) throw e_3.error; }
+            return {
+                faturasRecalculadas: (_b = resultadoFaturas === null || resultadoFaturas === void 0 ? void 0 : resultadoFaturas.recalculadas) !== null && _b !== void 0 ? _b : 0,
+                trabalhosSemFaturaRecalculados: idsSemFatura.length,
+            };
+        }
+        catch (error) {
+            this.logger.error(`Erro ao recalcular trabalhos enviados em lote: ${error === null || error === void 0 ? void 0 : error.message}`, error === null || error === void 0 ? void 0 : error.stack);
+            throw error;
+        }
+        finally {
+            this.recalculandoValoresEnviados = false;
         }
     }
     async atualizarPrecosOrdemServico(currentUser, idTrabalho, emitirEvento = false) {

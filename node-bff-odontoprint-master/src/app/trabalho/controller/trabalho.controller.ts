@@ -92,7 +92,8 @@ export class TrabalhoController {
     if (currentUser.user.tipoUsuario === "externo" && idEmpresa) {
       return this.trabalhoService.buscarTrabalhosConcluidos(idEmpresa, dataInicio, dataFim, incluirOcultos);
     } else if (currentUser.user.tipoUsuario === "interno") {
-      const idEmpresaInt = parseInt(idEmpresaHeaders);
+      const parsed = idEmpresaHeaders ? parseInt(idEmpresaHeaders, 10) : NaN;
+      const idEmpresaInt = !Number.isNaN(parsed) && parsed > 0 ? parsed : undefined;
       return this.trabalhoService.buscarTrabalhosConcluidos(idEmpresaInt, dataInicio, dataFim, incluirOcultos);
     }
 

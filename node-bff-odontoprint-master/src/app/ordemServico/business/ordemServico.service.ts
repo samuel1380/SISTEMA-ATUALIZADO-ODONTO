@@ -13,13 +13,23 @@ export class OrdemServicoService {
     private readonly ordemServicoRepository: Repository<OrdemServico>,
   ) {}
 
-  /** Busca ordens de serviço por vários idTrabalho em uma única query (uso em recálculo em lote). */
+  /** Busca ordens de serviço por vários idTrabalho em lote sem carregar relações eager pesadas. */
   async buscarPorIdTrabalhos(idTrabalhos: number[]): Promise<OrdemServico[]> {
-    if (idTrabalhos.length === 0) return [];
-    return this.ordemServicoRepository.find({
-      where: { idTrabalho: In(idTrabalhos) },
-      relations: ['itens'],
-    });
+    const idsUnicos = [...new Set(idTrabalhos.filter((id) => id != null))];
+    if (idsUnicos.length === 0) return [];
+
+    const resultado: OrdemServico[] = [];
+    const CHUNK_SIZE = 500;
+    for (let i = 0; i < idsUnicos.length; i += CHUNK_SIZE) {
+      const chunk = idsUnicos.slice(i, i + CHUNK_SIZE);
+      const ordens = await this.ordemServicoRepository
+        .createQueryBuilder('os')
+        .leftJoinAndSelect('os.itens', 'itens')
+        .where('os.idTrabalho IN (:...ids)', { ids: chunk })
+        .getMany();
+      resultado.push(...ordens);
+    }
+    return resultado;
   }
 
   async cadastrar(

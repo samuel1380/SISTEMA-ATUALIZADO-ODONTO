@@ -36,6 +36,8 @@ import { MotivoTipo } from '@src/app/motivo/dto/motivo.dto';
 
 @Injectable()
 export class TrabalhoService {
+  private recalculandoValoresEnviados = false;
+
   constructor(
     private trabalhoRepository: TrabalhoRepository,
     private componentesTrabalhoService: ComponentesTrabalhoService,
@@ -747,7 +749,7 @@ export class TrabalhoService {
     return this.trabalhoRepository.buscarTrabalhos([StatusTrabalho.PENDENTE]);
   }
 
-  async buscarTrabalhosConcluidos(idEmpresa: number, dataInicio: string, dataFim: string, incluirOcultos = false) {
+  async buscarTrabalhosConcluidos(idEmpresa?: number, dataInicio?: string, dataFim?: string, incluirOcultos = false) {
     return await this.trabalhoRepository.buscarTrabalhosConcluidos([StatusTrabalho.ENVIADO, StatusTrabalho.ENVIADO_PROVA, StatusTrabalho.PAGAMENTO_RECEBIDO], idEmpresa, dataInicio, dataFim, incluirOcultos);
   }
 
@@ -767,13 +769,28 @@ export class TrabalhoService {
     }
     const trabalhos = await this.trabalhoRepository.buscarRelatorio(idEmpresa, statusTrabalho, dataInicio, dataFim);
 
+    const idsTrabalhos = trabalhos
+      .map((t) => t.idTrabalho)
+      .filter((id): id is number => id != null);
+
+    const [ordensServico, baixas] = await Promise.all([
+      this.ordemServicoService.buscarPorIdTrabalhos(idsTrabalhos),
+      this.devolucaoComponenteService.buscarHistoricoBaixas(idEmpresa, dataInicio, dataFim),
+    ]);
+
+    const osPorTrabalho = new Map<number, OrdemServico>();
+    for (const os of ordensServico) {
+      if (os?.idTrabalho != null && !osPorTrabalho.has(os.idTrabalho)) {
+        osPorTrabalho.set(os.idTrabalho, os);
+      }
+    }
+
     const faturados = [];
     const retrabalhos = [];
     const bonificados = [];
 
-    for await (const trabalho of trabalhos) {
-      const ordemServico = await this.ordemServicoService.buscarPorIdTrabalho(trabalho.idTrabalho);
-      trabalho.ordemServico = ordemServico;
+    for (const trabalho of trabalhos) {
+      trabalho.ordemServico = osPorTrabalho.get(trabalho.idTrabalho) ?? null;
 
       const isRetrabalho = !!trabalho.retrabalho;
       const isBonificacao = !!trabalho.bonificacao;
@@ -789,8 +806,6 @@ export class TrabalhoService {
       }
     }
 
-    const baixas = await this.devolucaoComponenteService.buscarHistoricoBaixas(idEmpresa, dataInicio, dataFim);
-
     return {
       faturados,
       retrabalhos,
@@ -801,16 +816,18 @@ export class TrabalhoService {
 
   async ordenatrabalhos(idEmpresa :number, idtrabalhos: number[]) {
     const trabalhosPendente = await this.buscarTrabalhosPendentesPorIdEmpresa(idEmpresa);
-    const ordemTrabalhoPendente = trabalhosPendente.map(trabalho => trabalho.ordem).sort();
+    const ordemTrabalhoPendente = trabalhosPendente
+      .map(trabalho => Number(trabalho.ordem))
+      .sort((a, b) => a - b);
 
     const trabalhosOrdenados = idtrabalhos.reduce((previosValue: { idTrabalho: number, ordem: number }[], currentValue: number, currentIndex: number) => {
-
-      const ordem = {
-        idTrabalho: currentValue,
-        ordem: ordemTrabalhoPendente[currentIndex]
+      const novaOrdem = ordemTrabalhoPendente[currentIndex];
+      if (novaOrdem !== undefined && !Number.isNaN(novaOrdem)) {
+        previosValue.push({
+          idTrabalho: currentValue,
+          ordem: novaOrdem
+        });
       }
-      
-      previosValue.push(ordem);
 
       return previosValue;
     }, []);
@@ -836,9 +853,39 @@ export class TrabalhoService {
 
   @OnEvent('preco.changed')
   public async recalcularValorTrabalhosEnviados(currentUser: any) {
-    const trabalhosEnviados = await this.trabalhoRepository.buscarTrabalhos([StatusTrabalho.ENVIADO, StatusTrabalho.ENVIADO_PROVA]);
-    for await (const trabalho of trabalhosEnviados) {
-      await this.atualizaOrdemServico(currentUser, trabalho.idTrabalho);
+    if (this.recalculandoValoresEnviados) {
+      this.logger.warn('Recálculo global de trabalhos enviados já está em andamento; ignorando disparo concorrente.');
+      return { ignorado: true, motivo: 'Recálculo já em andamento.' };
+    }
+
+    this.recalculandoValoresEnviados = true;
+    const usuarioRecalculo = currentUser?.user?.idUsuario ? currentUser : { user: { idUsuario: 1 } };
+
+    try {
+      // 1. Recalcula em lote apenas faturas em aberto (preserva faturas FECHADA e PAGA)
+      const resultadoFaturas = await this.faturaService.recalcularFaturasEmAberto();
+
+      // 2. Recalcula em lotes de 50 eventuais trabalhos enviados ainda sem fatura vinculada
+      const idsSemFatura = await this.trabalhoRepository.buscarIdsTrabalhosSemFatura([
+        StatusTrabalho.ENVIADO,
+        StatusTrabalho.ENVIADO_PROVA,
+      ]);
+
+      const CHUNK_SIZE = 50;
+      for (let i = 0; i < idsSemFatura.length; i += CHUNK_SIZE) {
+        const chunk = idsSemFatura.slice(i, i + CHUNK_SIZE);
+        await this.atualizarPrecosOrdemServicoEmLote(usuarioRecalculo, 0, chunk);
+      }
+
+      return {
+        faturasRecalculadas: resultadoFaturas?.recalculadas ?? 0,
+        trabalhosSemFaturaRecalculados: idsSemFatura.length,
+      };
+    } catch (error) {
+      this.logger.error(`Erro ao recalcular trabalhos enviados em lote: ${error?.message}`, error?.stack);
+      throw error;
+    } finally {
+      this.recalculandoValoresEnviados = false;
     }
   }
 
