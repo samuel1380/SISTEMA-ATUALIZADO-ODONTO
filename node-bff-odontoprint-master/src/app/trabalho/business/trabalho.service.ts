@@ -320,10 +320,31 @@ export class TrabalhoService {
       trabalhoDB.nomePaciente = paciente.nome;
     }
 
+    const statusAnteriorTrabalho = trabalhoDB.status;
+    const statusConcluidosEdicao = [
+      StatusTrabalho.ENVIADO,
+      StatusTrabalho.ENVIADO_PROVA,
+      StatusTrabalho.PAGAMENTO_RECEBIDO,
+    ];
+    const retornandoParaProducaoNaEdicao =
+      !!dadosTrabalho.status &&
+      dadosTrabalho.status !== statusAnteriorTrabalho &&
+      !statusConcluidosEdicao.includes(dadosTrabalho.status) &&
+      dadosTrabalho.status !== StatusTrabalho.CANCELADO;
+
+    if (retornandoParaProducaoNaEdicao) {
+      await this.faturaService.validarRetornoTrabalhoParaProducao(idTrabalho);
+    }
+
     // Aplica as outras atualizações do DTO
     Object.assign(trabalhoDB, dadosTrabalho);
     trabalhoDB.anotacoes = trabalhoCadastroDto.anotacoes;
     trabalhoDB.idTrabalho = idTrabalho;
+
+    if (retornandoParaProducaoNaEdicao) {
+      trabalhoDB.dataConclusao = null;
+      trabalhoDB.dataHoraEnvio = null;
+    }
 
     this.validarComponentesDtoIndefinidosProibidosNoStatus(
       trabalhoDB.status,
@@ -402,6 +423,10 @@ export class TrabalhoService {
       motivosRetrabalhoIds,
       motivosBonificacaoIds,
     );
+
+    if (retornandoParaProducaoNaEdicao) {
+      await this.faturaService.desvincularTrabalhoDeFaturaAberta(trabalhosalvo.idTrabalho);
+    }
 
     // Mantém ordem de serviço e itens alinhados ao trabalho (relatórios e financeiro usam a OS)
     await this.atualizaOrdemServico(currentUser, trabalhosalvo.idTrabalho);
@@ -572,6 +597,12 @@ export class TrabalhoService {
     const statusConcluidos = [StatusTrabalho.ENVIADO, StatusTrabalho.ENVIADO_PROVA, StatusTrabalho.PAGAMENTO_RECEBIDO];
     const novoStatusConcluido = statusConcluidos.includes(novoStatus);
     const anteriorStatusConcluido = statusConcluidos.includes(trabalhoDB.status);
+    const retornandoParaProducao = !novoStatusConcluido && novoStatus !== StatusTrabalho.CANCELADO;
+
+    // Antes de alterar o status para produção, valida se o trabalho não está em fatura fechada/paga
+    if (retornandoParaProducao) {
+      await this.faturaService.validarRetornoTrabalhoParaProducao(idTrabalho);
+    }
 
     if (novoStatusConcluido && !anteriorStatusConcluido) {
       const agora = new Date();
@@ -615,6 +646,10 @@ export class TrabalhoService {
         // Não lança o erro para não interromper o fluxo principal
       }
     } else {
+      // Se voltou para produção, desvincula automaticamente de fatura aberta antes de atualizar a OS
+      if (retornandoParaProducao) {
+        await this.faturaService.desvincularTrabalhoDeFaturaAberta(idTrabalho);
+      }
       // Se não for CANCELADO, atualiza a OS normalmente
       await this.atualizaOrdemServico(currentUser, idTrabalho);
     }
@@ -641,10 +676,14 @@ export class TrabalhoService {
       throw new HttpException("Not Found", HttpStatus.NOT_FOUND);
     }
 
+    await this.faturaService.validarRetornoTrabalhoParaProducao(idTrabalho);
+
     const trabalho: Partial<Trabalho> = {};
 
     trabalho.idTrabalho = idTrabalho;
     trabalho.status = StatusTrabalho.MODELAGEM;
+    trabalho.dataConclusao = null;
+    trabalho.dataHoraEnvio = null;
 
     if (!trabalhoDB.ordem && trabalhoDB.status != StatusTrabalho.MODELAGEM && trabalho.status === StatusTrabalho.MODELAGEM) {
       let busca = await this.trabalhoRepository.buscaUltimoId();
@@ -658,8 +697,11 @@ export class TrabalhoService {
     }
 
     const trabalhoAtualizado = Object.assign(trabalhoDB, trabalho);
+    const trabalhoSalvo = await this.trabalhoRepository.salvaTrabalho(trabalhoAtualizado);
 
-    return this.trabalhoRepository.salvaTrabalho(trabalhoAtualizado);
+    await this.faturaService.desvincularTrabalhoDeFaturaAberta(idTrabalho);
+
+    return trabalhoSalvo;
   }
 
   async buscarTrabalhoPorId(idTrabalho: number) {

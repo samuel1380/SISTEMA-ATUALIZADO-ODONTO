@@ -437,6 +437,11 @@ let FaturaService = FaturaService_1 = class FaturaService {
         ])
             .where('os.idFatura = :idFatura', { idFatura })
             .getRawMany();
+        const statusFaturaveis = [
+            trabalho_entity_1.StatusTrabalho.ENVIADO,
+            trabalho_entity_1.StatusTrabalho.ENVIADO_PROVA,
+            trabalho_entity_1.StatusTrabalho.PAGAMENTO_RECEBIDO,
+        ];
         let valorTotalCalculado = 0;
         let itensAtualizados = 0;
         const idsItensParaZerar = [];
@@ -451,6 +456,10 @@ let FaturaService = FaturaService_1 = class FaturaService {
                 if (valor !== 0) {
                     idsItensParaZerar.push(idItem);
                 }
+            }
+            else if (!statusFaturaveis.includes(statusTrabalho)) {
+                this.logger.warn(`[Fatura ${idFatura}] Ignorando item #${idItem} no recálculo: trabalho em status não faturável (${statusTrabalho}).`);
+                continue;
             }
             else if (statusItem === ordemServicoItem_entity_1.StatusOrdemServicoItem.DEVOLVIDO) {
                 if (valor !== 0 || Number((_a = itemRaw.item_valorTotal) !== null && _a !== void 0 ? _a : 0) !== 0) {
@@ -726,7 +735,12 @@ let FaturaService = FaturaService_1 = class FaturaService {
             .where('f.status != :paga', { paga: fatura_entity_1.StatusFatura.PAGA });
         const rows = await qb.getRawMany();
         const idsParaAtualizar = rows
-            .filter((r) => { var _a, _b; return Number((_a = r.valorPago) !== null && _a !== void 0 ? _a : 0) >= Number((_b = r.valorTotal) !== null && _b !== void 0 ? _b : 0) - 0.01; })
+            .filter((r) => {
+            var _a, _b;
+            const vTotal = Number((_a = r.valorTotal) !== null && _a !== void 0 ? _a : 0);
+            const vPago = Number((_b = r.valorPago) !== null && _b !== void 0 ? _b : 0);
+            return vTotal > 0 && vPago >= vTotal - 0.01;
+        })
             .map((r) => r.idFatura);
         if (idsParaAtualizar.length === 0) {
             return { atualizadas: 0, ids: [] };
@@ -825,9 +839,18 @@ let FaturaService = FaturaService_1 = class FaturaService {
         const componentes = [];
         let valorTotalServicos = 0;
         let valorTotalComponentes = 0;
+        const statusImpressaoPermitidos = [
+            trabalho_entity_1.StatusTrabalho.ENVIADO,
+            trabalho_entity_1.StatusTrabalho.ENVIADO_PROVA,
+            trabalho_entity_1.StatusTrabalho.PAGAMENTO_RECEBIDO,
+            trabalho_entity_1.StatusTrabalho.CANCELADO,
+        ];
         if (fatura.ordensDeServico) {
             for (const os of fatura.ordensDeServico) {
                 const trabalho = os.trabalho;
+                if ((trabalho === null || trabalho === void 0 ? void 0 : trabalho.status) && !statusImpressaoPermitidos.includes(trabalho.status)) {
+                    continue;
+                }
                 const indiceServicoPorProduto = new Map();
                 if (os.itens) {
                     const itensOrdenados = [...os.itens].sort((a, b) => { var _a, _b; return ((_a = a.idOrdemServicoItem) !== null && _a !== void 0 ? _a : 0) - ((_b = b.idOrdemServicoItem) !== null && _b !== void 0 ? _b : 0); });
@@ -1172,6 +1195,93 @@ let FaturaService = FaturaService_1 = class FaturaService {
             const faturaAtualizada = await this.recalcularFaturaComManager(manager, fatura.idFatura);
             this.logger.log(`Trabalho ${idTrabalho} (OS ${ordemServico.idOrdemServico}) adicionado à fatura ${fatura.idFatura}`);
             return faturaAtualizada;
+        });
+    }
+    async validarRetornoTrabalhoParaProducao(idTrabalho) {
+        var _a, _b, _c;
+        const os = await this.osRepository.findOne({
+            where: { idTrabalho },
+            relations: ['itens'],
+        });
+        if (!(os === null || os === void 0 ? void 0 : os.idFatura)) {
+            return;
+        }
+        const fatura = await this.faturaRepository.findOne({
+            where: { idFatura: os.idFatura },
+        });
+        if (!fatura) {
+            return;
+        }
+        const statusFaturaEditavel = [fatura_entity_1.StatusFatura.ABERTA, fatura_entity_1.StatusFatura.AGUARDANDO_DEVOLUCAO];
+        if (!statusFaturaEditavel.includes(fatura.status) || Number((_a = fatura.valorPago) !== null && _a !== void 0 ? _a : 0) > 0) {
+            throw new common_1.BadRequestException(`Este trabalho já está vinculado à fatura #${fatura.idFatura} (${fatura.status}). Reabra a fatura antes de retornar o trabalho para produção.`);
+        }
+        const possuiItemPago = ((_b = os.itens) !== null && _b !== void 0 ? _b : []).some((item) => { var _a; return item.status === ordemServicoItem_entity_1.StatusOrdemServicoItem.PAGO || Number((_a = item.valorPago) !== null && _a !== void 0 ? _a : 0) > 0; });
+        if (possuiItemPago) {
+            throw new common_1.BadRequestException(`Este trabalho possui itens pagos na fatura #${fatura.idFatura} e não pode retornar para produção.`);
+        }
+        const possuiDevolucaoPendente = ((_c = os.itens) !== null && _c !== void 0 ? _c : []).some((item) => item.status === ordemServicoItem_entity_1.StatusOrdemServicoItem.DEVOLUCAO_SOLICITADA);
+        if (possuiDevolucaoPendente) {
+            throw new common_1.BadRequestException(`Este trabalho possui devolução de componente pendente na fatura #${fatura.idFatura}. Conclua ou cancele a devolução antes de retornar o trabalho para produção.`);
+        }
+    }
+    async desvincularTrabalhoDeFaturaAberta(idTrabalho) {
+        return this.dataSource.transaction(async (manager) => {
+            var _a;
+            const osRepo = manager.getRepository(ordemServico_entity_1.OrdemServico);
+            const osItemRepo = manager.getRepository(ordemServicoItem_entity_1.OrdemServicoItem);
+            const faturaRepo = manager.getRepository(fatura_entity_1.Fatura);
+            const os = await osRepo.findOne({
+                where: { idTrabalho },
+                lock: { mode: 'pessimistic_write' },
+            });
+            if (!(os === null || os === void 0 ? void 0 : os.idFatura)) {
+                return null;
+            }
+            const idFaturaAnterior = os.idFatura;
+            const fatura = await faturaRepo.findOne({
+                where: { idFatura: idFaturaAnterior },
+                lock: { mode: 'pessimistic_write' },
+            });
+            if (!fatura) {
+                await osRepo.update(os.idOrdemServico, {
+                    fatura: null,
+                    status: ordemServico_entity_1.StatusOrdemServico.PENDENTE,
+                    concluido: false,
+                    dataConcluido: null,
+                });
+                return null;
+            }
+            const statusFaturaEditavel = [fatura_entity_1.StatusFatura.ABERTA, fatura_entity_1.StatusFatura.AGUARDANDO_DEVOLUCAO];
+            if (!statusFaturaEditavel.includes(fatura.status) || Number((_a = fatura.valorPago) !== null && _a !== void 0 ? _a : 0) > 0) {
+                throw new common_1.BadRequestException(`Este trabalho já está vinculado à fatura #${fatura.idFatura} (${fatura.status}). Reabra a fatura antes de retornar o trabalho para produção.`);
+            }
+            const itensOs = await osItemRepo.find({
+                where: { idOrdemServico: os.idOrdemServico },
+            });
+            const possuiItemPago = itensOs.some((item) => { var _a; return item.status === ordemServicoItem_entity_1.StatusOrdemServicoItem.PAGO || Number((_a = item.valorPago) !== null && _a !== void 0 ? _a : 0) > 0; });
+            if (possuiItemPago) {
+                throw new common_1.BadRequestException(`Este trabalho possui itens pagos na fatura #${fatura.idFatura} e não pode retornar para produção.`);
+            }
+            const possuiDevolucaoPendente = itensOs.some((item) => item.status === ordemServicoItem_entity_1.StatusOrdemServicoItem.DEVOLUCAO_SOLICITADA);
+            if (possuiDevolucaoPendente) {
+                throw new common_1.BadRequestException(`Este trabalho possui devolução de componente pendente na fatura #${fatura.idFatura}. Conclua ou cancele a devolução antes de retornar o trabalho para produção.`);
+            }
+            await osRepo.update(os.idOrdemServico, {
+                fatura: null,
+                status: ordemServico_entity_1.StatusOrdemServico.PENDENTE,
+                concluido: false,
+                dataConcluido: null,
+            });
+            const idsItensFaturados = itensOs
+                .filter((item) => item.status === ordemServicoItem_entity_1.StatusOrdemServicoItem.FATURADO)
+                .map((item) => item.idOrdemServicoItem);
+            if (idsItensFaturados.length > 0) {
+                await osItemRepo.update({ idOrdemServicoItem: (0, typeorm_2.In)(idsItensFaturados) }, { status: ordemServicoItem_entity_1.StatusOrdemServicoItem.PENDENTE });
+            }
+            await this.recalcularFaturaComManager(manager, idFaturaAnterior);
+            this.logger.log(`Trabalho #${idTrabalho} (OS #${os.idOrdemServico}) desvinculado automaticamente da fatura #${idFaturaAnterior} ao retornar para produção.`);
+            return { idFaturaAnterior };
         });
     }
     async lancarValorFatura(idFatura, dto) {
@@ -1678,15 +1788,17 @@ let FaturaService = FaturaService_1 = class FaturaService {
         const dataFimNormalizada = (0, data_financeiro_util_1.parseDataParaDataLocal)(dataFimStr);
         const dataVencimento = new Date(ano, mes, 20);
         const qb = faturaRepo.createQueryBuilder('fatura')
+            .setLock('pessimistic_write')
             .where('fatura.idEmpresa = :idEmpresa', { idEmpresa })
             .andWhere('fatura.status != :cancelada', { cancelada: fatura_entity_1.StatusFatura.CANCELADA })
             .andWhere('EXTRACT(YEAR FROM fatura.dataInicio) = :ano', { ano })
             .andWhere('EXTRACT(MONTH FROM fatura.dataInicio) = :mes', { mes })
-            .orderBy('fatura.idFatura', 'DESC');
+            .orderBy('fatura.idFatura', 'ASC');
         const faturas = await qb.getMany();
-        const faturaAberta = faturas.find((f) => f.status === fatura_entity_1.StatusFatura.ABERTA || f.status === fatura_entity_1.StatusFatura.AGUARDANDO_DEVOLUCAO);
-        if (faturaAberta) {
-            return faturaAberta;
+        const faturasAbertas = faturas.filter((f) => f.status === fatura_entity_1.StatusFatura.ABERTA || f.status === fatura_entity_1.StatusFatura.AGUARDANDO_DEVOLUCAO);
+        if (faturasAbertas.length > 0) {
+            const principal = faturasAbertas.find((f) => f.idFaturaOriginal == null);
+            return principal !== null && principal !== void 0 ? principal : faturasAbertas[0];
         }
         const novaFatura = faturaRepo.create({
             idEmpresa,

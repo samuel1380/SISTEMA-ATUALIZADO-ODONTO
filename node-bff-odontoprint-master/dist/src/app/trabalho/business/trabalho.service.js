@@ -253,9 +253,26 @@ let TrabalhoService = TrabalhoService_1 = class TrabalhoService {
             trabalhoDB.idPaciente = paciente.idPaciente;
             trabalhoDB.nomePaciente = paciente.nome;
         }
+        const statusAnteriorTrabalho = trabalhoDB.status;
+        const statusConcluidosEdicao = [
+            trabalho_entity_1.StatusTrabalho.ENVIADO,
+            trabalho_entity_1.StatusTrabalho.ENVIADO_PROVA,
+            trabalho_entity_1.StatusTrabalho.PAGAMENTO_RECEBIDO,
+        ];
+        const retornandoParaProducaoNaEdicao = !!dadosTrabalho.status &&
+            dadosTrabalho.status !== statusAnteriorTrabalho &&
+            !statusConcluidosEdicao.includes(dadosTrabalho.status) &&
+            dadosTrabalho.status !== trabalho_entity_1.StatusTrabalho.CANCELADO;
+        if (retornandoParaProducaoNaEdicao) {
+            await this.faturaService.validarRetornoTrabalhoParaProducao(idTrabalho);
+        }
         Object.assign(trabalhoDB, dadosTrabalho);
         trabalhoDB.anotacoes = trabalhoCadastroDto.anotacoes;
         trabalhoDB.idTrabalho = idTrabalho;
+        if (retornandoParaProducaoNaEdicao) {
+            trabalhoDB.dataConclusao = null;
+            trabalhoDB.dataHoraEnvio = null;
+        }
         this.validarComponentesDtoIndefinidosProibidosNoStatus(trabalhoDB.status, trabalhoCadastroDto.componentes);
         if (trabalhoCadastroDto.servicos) {
             const mapaServicosAtuais = new Map((_a = trabalhoDB.servicos) === null || _a === void 0 ? void 0 : _a.map(s => [s.idServicoTrabalho, s]));
@@ -314,6 +331,9 @@ let TrabalhoService = TrabalhoService_1 = class TrabalhoService {
             await this.componentesTrabalhoService.salvarComponentes(Object.values(componentes), trabalhosalvo.idTrabalho);
         }
         await this.validarESincronizarMotivosDoTrabalho(trabalhosalvo.idTrabalho, !!trabalhosalvo.retrabalho, !!trabalhosalvo.bonificacao, motivosRetrabalhoIds, motivosBonificacaoIds);
+        if (retornandoParaProducaoNaEdicao) {
+            await this.faturaService.desvincularTrabalhoDeFaturaAberta(trabalhosalvo.idTrabalho);
+        }
         await this.atualizaOrdemServico(currentUser, trabalhosalvo.idTrabalho);
         return this.buscarTrabalhoPorId(trabalhosalvo.idTrabalho);
     }
@@ -427,6 +447,10 @@ let TrabalhoService = TrabalhoService_1 = class TrabalhoService {
         const statusConcluidos = [trabalho_entity_1.StatusTrabalho.ENVIADO, trabalho_entity_1.StatusTrabalho.ENVIADO_PROVA, trabalho_entity_1.StatusTrabalho.PAGAMENTO_RECEBIDO];
         const novoStatusConcluido = statusConcluidos.includes(novoStatus);
         const anteriorStatusConcluido = statusConcluidos.includes(trabalhoDB.status);
+        const retornandoParaProducao = !novoStatusConcluido && novoStatus !== trabalho_entity_1.StatusTrabalho.CANCELADO;
+        if (retornandoParaProducao) {
+            await this.faturaService.validarRetornoTrabalhoParaProducao(idTrabalho);
+        }
         if (novoStatusConcluido && !anteriorStatusConcluido) {
             const agora = new Date();
             if (trabalhoDB.dataConclusao == null) {
@@ -464,6 +488,9 @@ let TrabalhoService = TrabalhoService_1 = class TrabalhoService {
             }
         }
         else {
+            if (retornandoParaProducao) {
+                await this.faturaService.desvincularTrabalhoDeFaturaAberta(idTrabalho);
+            }
             await this.atualizaOrdemServico(currentUser, idTrabalho);
         }
         if (novoStatus === trabalho_entity_1.StatusTrabalho.ENVIADO || novoStatus === trabalho_entity_1.StatusTrabalho.ENVIADO_PROVA) {
@@ -482,9 +509,12 @@ let TrabalhoService = TrabalhoService_1 = class TrabalhoService {
         if (!trabalhoDB) {
             throw new common_1.HttpException("Not Found", common_1.HttpStatus.NOT_FOUND);
         }
+        await this.faturaService.validarRetornoTrabalhoParaProducao(idTrabalho);
         const trabalho = {};
         trabalho.idTrabalho = idTrabalho;
         trabalho.status = trabalho_entity_1.StatusTrabalho.MODELAGEM;
+        trabalho.dataConclusao = null;
+        trabalho.dataHoraEnvio = null;
         if (!trabalhoDB.ordem && trabalhoDB.status != trabalho_entity_1.StatusTrabalho.MODELAGEM && trabalho.status === trabalho_entity_1.StatusTrabalho.MODELAGEM) {
             let busca = await this.trabalhoRepository.buscaUltimoId();
             busca = busca && busca[0];
@@ -494,7 +524,9 @@ let TrabalhoService = TrabalhoService_1 = class TrabalhoService {
             trabalho.ordem = parseInt(busca.ordem) + 1;
         }
         const trabalhoAtualizado = Object.assign(trabalhoDB, trabalho);
-        return this.trabalhoRepository.salvaTrabalho(trabalhoAtualizado);
+        const trabalhoSalvo = await this.trabalhoRepository.salvaTrabalho(trabalhoAtualizado);
+        await this.faturaService.desvincularTrabalhoDeFaturaAberta(idTrabalho);
+        return trabalhoSalvo;
     }
     async buscarTrabalhoPorId(idTrabalho) {
         const trabalho = await this.trabalhoRepository.buscarProdutoPorId(idTrabalho);
