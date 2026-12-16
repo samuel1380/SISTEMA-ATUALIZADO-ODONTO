@@ -219,7 +219,7 @@ export class FaturaService {
       const idEmpresa = dto.idEmpresa;
       let faturaOrigem: Fatura | null = null;
 
-      // 2. Se a OS está em uma fatura, remover dela
+      // 2. Validar fatura de origem (se a OS já pertence a uma fatura)
       if (ordemServico.fatura) {
         faturaOrigem = await faturaRepo.findOne({
           where: { idFatura: ordemServico.fatura.idFatura },
@@ -229,16 +229,30 @@ export class FaturaService {
           throw new NotFoundException(`Fatura de origem não encontrada.`);
         }
 
-        if (faturaOrigem.status !== StatusFatura.ABERTA && faturaOrigem.status !== StatusFatura.PAGA_PARCIALMENTE) {
-          throw new BadRequestException('Não é possível mover uma Ordem de Serviço de uma fatura que não está aberta.');
+        if (faturaOrigem.status === StatusFatura.PAGA) {
+          throw new BadRequestException(
+            'Esta fatura já está paga. Clique em "Reabrir Fatura" antes de mover o trabalho para outra fatura.',
+          );
         }
 
-        // Desvincula a OS da fatura de origem
-        await osRepo.update(dto.idOrdemServico, { fatura: null });
+        const statusOrigemPermitidos = [
+          StatusFatura.ABERTA,
+          StatusFatura.AGUARDANDO_DEVOLUCAO,
+          StatusFatura.PAGA_PARCIALMENTE,
+        ];
+        if (!statusOrigemPermitidos.includes(faturaOrigem.status)) {
+          throw new BadRequestException(
+            'Não é possível mover uma Ordem de Serviço de uma fatura fechada ou cancelada.',
+          );
+        }
       }
 
       // 3. Determinar a fatura de destino
       let faturaDestino: Fatura;
+      const statusDestinoPermitidos = [
+        StatusFatura.ABERTA,
+        StatusFatura.AGUARDANDO_DEVOLUCAO,
+      ];
 
       if (dto.idFaturaDestino) {
         // Se foi especificada uma fatura de destino, usar ela
@@ -254,7 +268,7 @@ export class FaturaService {
           throw new BadRequestException('A fatura de destino deve pertencer à mesma empresa da Ordem de Serviço.');
         }
 
-        if (faturaDestino.status !== StatusFatura.ABERTA) {
+        if (!statusDestinoPermitidos.includes(faturaDestino.status)) {
           throw new BadRequestException('Não é possível mover uma Ordem de Serviço para uma fatura que não está aberta.');
         }
       } else if (dto.anoDestino && dto.mesDestino) {
@@ -267,24 +281,31 @@ export class FaturaService {
 
         faturaDestino = await this.obterOuCriarFaturaParaMesAno(manager, idEmpresa, ano, mes);
       } else {
-        // Sem fatura/mês específico: aloca na fatura aberta do mês da fatura de origem (ou mês atual), sem avançar meses
+        // Próxima vigência automática: avança para o mês seguinte ao da fatura de origem (ou mês atual)
         const infoRef = extrairAnoMesDia(faturaOrigem ? faturaOrigem.dataFim : new Date());
         if (!infoRef) {
           throw new BadRequestException('Não foi possível determinar a competência de referência.');
         }
 
-        faturaDestino = await this.buscarProximaFaturaDisponivel(
+        const proximoMes = infoRef.mes === 12 ? 1 : infoRef.mes + 1;
+        const proximoAno = infoRef.mes === 12 ? infoRef.ano + 1 : infoRef.ano;
+
+        faturaDestino = await this.obterOuCriarFaturaParaMesAno(
           manager,
           idEmpresa,
-          infoRef.ano,
-          infoRef.mes - 1
+          proximoAno,
+          proximoMes,
         );
 
         if (!faturaDestino) {
           throw new NotFoundException(
-            `Não foi possível encontrar ou criar uma fatura para a competência ${infoRef.mes}/${infoRef.ano}.`
+            `Não foi possível encontrar ou criar uma fatura para a competência ${proximoMes}/${proximoAno}.`
           );
         }
+      }
+
+      if (faturaOrigem && faturaDestino.idFatura === faturaOrigem.idFatura) {
+        throw new BadRequestException('O trabalho já pertence à fatura de destino selecionada.');
       }
 
       // 4. Vincular a OS à fatura de destino
@@ -296,7 +317,7 @@ export class FaturaService {
         relations: ['itens'],
       });
 
-      if (osComItens?.itens) {
+      if (osComItens?.itens && osComItens.itens.length > 0) {
         const idsItens = osComItens.itens.map(item => item.idOrdemServicoItem);
         // Preservar itens DEVOLVIDOS - não atualizar status deles
         const itensParaAtualizar = await osItemRepo.find({
@@ -1139,14 +1160,15 @@ export class FaturaService {
   }
 
   async listarFaturasAbertasPorEmpresa(idEmpresa: number): Promise<Fatura[]> {
-    return this.faturaRepository.find({
+    const faturas = await this.faturaRepository.find({
       where: {
         idEmpresa: idEmpresa,
-        status: StatusFatura.ABERTA,
+        status: In([StatusFatura.ABERTA, StatusFatura.AGUARDANDO_DEVOLUCAO]),
       },
       relations: ['empresa', 'ordensDeServico'],
       order: { dataFim: 'DESC' },
     });
+    return this.corrigirStatusFaturas(faturas);
   }
 
   async obterResumoImpressaoFatura(idFatura: number) {
@@ -2541,11 +2563,12 @@ export class FaturaService {
   }
 
   async listarFaturasPorEmpresa(idEmpresa: number): Promise<Fatura[]> {
-    return this.faturaRepository.find({
+    const faturas = await this.faturaRepository.find({
       where: { idEmpresa },
       relations: ['empresa', 'ordensDeServico'],
       order: { dataInicio: 'DESC', idFatura: 'DESC' },
     });
+    return this.corrigirStatusFaturas(faturas);
   }
 
   /**

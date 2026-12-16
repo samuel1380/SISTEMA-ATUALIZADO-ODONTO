@@ -132,7 +132,7 @@ export class FaturaController {
         return this.faturaService.pagarItemFatura(dto);
     }
 
-    @Roles('admin')
+    @Roles('admin', 'financeiro')
     @Put('mover-ordem-servico')
     moverOrdemServicoFatura(@Body() dto: MoverOrdemServicoFaturaDto) {
         return this.faturaService.moverOrdemServicoFatura(dto);

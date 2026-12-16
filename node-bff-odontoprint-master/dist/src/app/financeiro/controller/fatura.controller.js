@@ -223,7 +223,7 @@ __decorate([
     __metadata("design:returntype", void 0)
 ], FaturaController.prototype, "pagarItemFatura", null);
 __decorate([
-    (0, node_arqt_base_gerenciador_usuarios_1.Roles)('admin'),
+    (0, node_arqt_base_gerenciador_usuarios_1.Roles)('admin', 'financeiro'),
     (0, common_1.Put)('mover-ordem-servico'),
     __param(0, (0, common_1.Body)()),
     __metadata("design:type", Function),
