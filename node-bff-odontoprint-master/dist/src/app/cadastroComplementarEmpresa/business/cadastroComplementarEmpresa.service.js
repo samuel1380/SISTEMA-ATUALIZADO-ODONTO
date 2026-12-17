@@ -58,28 +58,43 @@ let CadastroComplementarEmpresaService = class CadastroComplementarEmpresaServic
     }
     async cadastroComplementarEmpresa(currentUser, idEmpresa, cadastroComplementarEmpresaDto) {
         var _a, e_1, _b, _c, _d, e_2, _e, _f, _g, e_3, _h, _j;
-        var _k;
+        var _k, _l, _m, _o;
+        const cadastroExistente = await this.cadastroComplementarEmpresaRepository.buscarCadastroComplementarEmpresa(idEmpresa);
+        let idTabelaPrecoProduto = cadastroComplementarEmpresaDto.idTabelaPrecoProduto;
+        if (!idTabelaPrecoProduto || isNaN(Number(idTabelaPrecoProduto))) {
+            if (cadastroExistente === null || cadastroExistente === void 0 ? void 0 : cadastroExistente.idTabelaPrecoProduto) {
+                idTabelaPrecoProduto = cadastroExistente.idTabelaPrecoProduto;
+            }
+            else {
+                const tabelasAtivas = await this.tabelaPrecoProdutoService.buscaTabelaPrecoProdutos();
+                idTabelaPrecoProduto = (_l = (_k = tabelasAtivas === null || tabelasAtivas === void 0 ? void 0 : tabelasAtivas[0]) === null || _k === void 0 ? void 0 : _k.idTabelaPrecoProduto) !== null && _l !== void 0 ? _l : 1;
+            }
+        }
+        else {
+            idTabelaPrecoProduto = Number(idTabelaPrecoProduto);
+        }
         const cadastroComplementarEmpresa = new cadastroComplementarEmpresa_entity_1.CadastroComplementarEmpresa();
         cadastroComplementarEmpresa.idCadastroComplementarEmpresa = idEmpresa;
         cadastroComplementarEmpresa.idEmpresa = idEmpresa;
-        cadastroComplementarEmpresa.porcentagemDesconto = cadastroComplementarEmpresaDto.porcentagemDesconto || 0;
+        cadastroComplementarEmpresa.porcentagemDesconto = Number(cadastroComplementarEmpresaDto.porcentagemDesconto || 0);
         cadastroComplementarEmpresa.scannerProprio = cadastroComplementarEmpresaDto.scannerProprio;
         cadastroComplementarEmpresa.utilizaInterfaces = cadastroComplementarEmpresaDto.utilizaInterfaces;
-        cadastroComplementarEmpresa.diaPagamento = cadastroComplementarEmpresaDto.diaPagamento;
-        cadastroComplementarEmpresa.tipoPagamento = cadastroComplementarEmpresaDto.tipoPagamento;
+        cadastroComplementarEmpresa.diaPagamento = (_m = cadastroComplementarEmpresaDto.diaPagamento) !== null && _m !== void 0 ? _m : cadastroExistente === null || cadastroExistente === void 0 ? void 0 : cadastroExistente.diaPagamento;
+        cadastroComplementarEmpresa.tipoPagamento = (_o = cadastroComplementarEmpresaDto.tipoPagamento) !== null && _o !== void 0 ? _o : cadastroExistente === null || cadastroExistente === void 0 ? void 0 : cadastroExistente.tipoPagamento;
         cadastroComplementarEmpresa.ativo = 1;
         cadastroComplementarEmpresa.idUsuarioCadastro = currentUser.user.idUsuario;
-        cadastroComplementarEmpresa.idTabelaPrecoProduto = cadastroComplementarEmpresaDto.idTabelaPrecoProduto;
-        const cadastroComplementar = this.cadastroComplementarEmpresaRepository.salvaCadastroComplementar(cadastroComplementarEmpresa);
+        cadastroComplementarEmpresa.idTabelaPrecoProduto = idTabelaPrecoProduto;
+        const cadastroComplementar = await this.cadastroComplementarEmpresaRepository.salvaCadastroComplementar(cadastroComplementarEmpresa);
         this.cacheCadastro.delete(idEmpresa);
         await this.produtoEmpresaService.sincronizarProdutosEmpresa(currentUser, idEmpresa, cadastroComplementarEmpresaDto.produtos);
         await this.componenteEmpresaService.sincronizarComponentesEmpresa(currentUser, idEmpresa, cadastroComplementarEmpresaDto.componentes);
+        const dentistasValidos = (cadastroComplementarEmpresaDto.dentistas || []).filter((dentista) => ((dentista === null || dentista === void 0 ? void 0 : dentista.nome) || '').trim() !== '' || ((dentista === null || dentista === void 0 ? void 0 : dentista.email) || '').trim() !== '');
         const dentistasCadastrados = await this.dentistaService.buscaDentistaPorEmpresaId(idEmpresa.toString());
-        if ((_k = cadastroComplementarEmpresaDto.dentistas) === null || _k === void 0 ? void 0 : _k.length) {
+        if (dentistasValidos.length) {
             try {
-                for (var _l = true, _m = __asyncValues(cadastroComplementarEmpresaDto.dentistas), _o; _o = await _m.next(), _a = _o.done, !_a; _l = true) {
-                    _c = _o.value;
-                    _l = false;
+                for (var _p = true, dentistasValidos_1 = __asyncValues(dentistasValidos), dentistasValidos_1_1; dentistasValidos_1_1 = await dentistasValidos_1.next(), _a = dentistasValidos_1_1.done, !_a; _p = true) {
+                    _c = dentistasValidos_1_1.value;
+                    _p = false;
                     const dentista = _c;
                     const dentistaCadastrado = this.findDentista(dentistasCadastrados, dentista.email);
                     dentista.idEmpresa = idEmpresa.toString();
@@ -95,17 +110,17 @@ let CadastroComplementarEmpresaService = class CadastroComplementarEmpresaServic
             catch (e_1_1) { e_1 = { error: e_1_1 }; }
             finally {
                 try {
-                    if (!_l && !_a && (_b = _m.return)) await _b.call(_m);
+                    if (!_p && !_a && (_b = dentistasValidos_1.return)) await _b.call(dentistasValidos_1);
                 }
                 finally { if (e_1) throw e_1.error; }
             }
             const dentistasParaRemoverEmpresa = dentistasCadastrados.filter(dentistaCadastrado => {
-                return !cadastroComplementarEmpresaDto.dentistas.some(dentistaCadastroComplementar => dentistaCadastrado.email === dentistaCadastroComplementar.email);
+                return !dentistasValidos.some(dentistaCadastroComplementar => dentistaCadastrado.email === dentistaCadastroComplementar.email);
             });
             try {
-                for (var _p = true, dentistasParaRemoverEmpresa_1 = __asyncValues(dentistasParaRemoverEmpresa), dentistasParaRemoverEmpresa_1_1; dentistasParaRemoverEmpresa_1_1 = await dentistasParaRemoverEmpresa_1.next(), _d = dentistasParaRemoverEmpresa_1_1.done, !_d; _p = true) {
+                for (var _q = true, dentistasParaRemoverEmpresa_1 = __asyncValues(dentistasParaRemoverEmpresa), dentistasParaRemoverEmpresa_1_1; dentistasParaRemoverEmpresa_1_1 = await dentistasParaRemoverEmpresa_1.next(), _d = dentistasParaRemoverEmpresa_1_1.done, !_d; _q = true) {
                     _f = dentistasParaRemoverEmpresa_1_1.value;
-                    _p = false;
+                    _q = false;
                     const dentistaRemover = _f;
                     await this.dentistaService.desativarDentista(idEmpresa, dentistaRemover.idDentista);
                 }
@@ -113,16 +128,16 @@ let CadastroComplementarEmpresaService = class CadastroComplementarEmpresaServic
             catch (e_2_1) { e_2 = { error: e_2_1 }; }
             finally {
                 try {
-                    if (!_p && !_d && (_e = dentistasParaRemoverEmpresa_1.return)) await _e.call(dentistasParaRemoverEmpresa_1);
+                    if (!_q && !_d && (_e = dentistasParaRemoverEmpresa_1.return)) await _e.call(dentistasParaRemoverEmpresa_1);
                 }
                 finally { if (e_2) throw e_2.error; }
             }
         }
         else {
             try {
-                for (var _q = true, dentistasCadastrados_1 = __asyncValues(dentistasCadastrados), dentistasCadastrados_1_1; dentistasCadastrados_1_1 = await dentistasCadastrados_1.next(), _g = dentistasCadastrados_1_1.done, !_g; _q = true) {
+                for (var _r = true, dentistasCadastrados_1 = __asyncValues(dentistasCadastrados), dentistasCadastrados_1_1; dentistasCadastrados_1_1 = await dentistasCadastrados_1.next(), _g = dentistasCadastrados_1_1.done, !_g; _r = true) {
                     _j = dentistasCadastrados_1_1.value;
-                    _q = false;
+                    _r = false;
                     const dentistaRemover = _j;
                     await this.dentistaService.desativarDentista(idEmpresa, dentistaRemover.idDentista);
                 }
@@ -130,7 +145,7 @@ let CadastroComplementarEmpresaService = class CadastroComplementarEmpresaServic
             catch (e_3_1) { e_3 = { error: e_3_1 }; }
             finally {
                 try {
-                    if (!_q && !_g && (_h = dentistasCadastrados_1.return)) await _h.call(dentistasCadastrados_1);
+                    if (!_r && !_g && (_h = dentistasCadastrados_1.return)) await _h.call(dentistasCadastrados_1);
                 }
                 finally { if (e_3) throw e_3.error; }
             }

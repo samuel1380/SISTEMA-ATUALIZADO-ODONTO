@@ -23,7 +23,9 @@ export class CadastroComplementarEmpresaRepository {
         }
       });
 
-      cadastro.dentistaEmpresa = cadastro.dentistaEmpresa.filter(dentista => dentista.ativo);
+      if (cadastro && Array.isArray(cadastro.dentistaEmpresa)) {
+        cadastro.dentistaEmpresa = cadastro.dentistaEmpresa.filter(dentista => dentista.ativo);
+      }
       return cadastro;
     }
     catch (e) {

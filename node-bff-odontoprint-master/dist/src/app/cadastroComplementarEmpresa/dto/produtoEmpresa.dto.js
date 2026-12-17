@@ -11,21 +11,33 @@ var __metadata = (this && this.__metadata) || function (k, v) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.CadastroComplementarEmpresaDto = void 0;
 const class_validator_1 = require("class-validator");
+const class_transformer_1 = require("class-transformer");
+function parseOptionalNumber(raw) {
+    const val = raw && typeof raw === 'object' && 'value' in raw ? raw.value : raw;
+    if (val === '' || val === null || val === undefined) {
+        return undefined;
+    }
+    const num = Number(val);
+    return Number.isNaN(num) ? val : num;
+}
 class CadastroComplementarEmpresaDto {
 }
 exports.CadastroComplementarEmpresaDto = CadastroComplementarEmpresaDto;
 __decorate([
     (0, class_validator_1.IsOptional)(),
+    (0, class_transformer_1.Transform)(parseOptionalNumber),
     (0, class_validator_1.IsNumber)(),
     __metadata("design:type", Number)
 ], CadastroComplementarEmpresaDto.prototype, "idCadastroComplementarEmpresa", void 0);
 __decorate([
     (0, class_validator_1.IsOptional)(),
+    (0, class_transformer_1.Transform)(parseOptionalNumber),
     (0, class_validator_1.IsNumber)(),
     __metadata("design:type", Number)
 ], CadastroComplementarEmpresaDto.prototype, "idTabelaPrecoProduto", void 0);
 __decorate([
     (0, class_validator_1.IsOptional)(),
+    (0, class_transformer_1.Transform)(parseOptionalNumber),
     (0, class_validator_1.IsNumber)(),
     __metadata("design:type", Number)
 ], CadastroComplementarEmpresaDto.prototype, "porcentagemDesconto", void 0);

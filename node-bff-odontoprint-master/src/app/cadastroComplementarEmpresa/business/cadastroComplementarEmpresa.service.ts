@@ -45,21 +45,34 @@ export class CadastroComplementarEmpresaService {
   ) { }
 
   async cadastroComplementarEmpresa(currentUser: any, idEmpresa: number, cadastroComplementarEmpresaDto: CadastroComplementarEmpresaDto) {
+    const cadastroExistente = await this.cadastroComplementarEmpresaRepository.buscarCadastroComplementarEmpresa(idEmpresa);
+
+    let idTabelaPrecoProduto = cadastroComplementarEmpresaDto.idTabelaPrecoProduto;
+    if (!idTabelaPrecoProduto || isNaN(Number(idTabelaPrecoProduto))) {
+      if (cadastroExistente?.idTabelaPrecoProduto) {
+        idTabelaPrecoProduto = cadastroExistente.idTabelaPrecoProduto;
+      } else {
+        const tabelasAtivas = await this.tabelaPrecoProdutoService.buscaTabelaPrecoProdutos();
+        idTabelaPrecoProduto = tabelasAtivas?.[0]?.idTabelaPrecoProduto ?? 1;
+      }
+    } else {
+      idTabelaPrecoProduto = Number(idTabelaPrecoProduto);
+    }
 
     const cadastroComplementarEmpresa = new CadastroComplementarEmpresa();
 
     cadastroComplementarEmpresa.idCadastroComplementarEmpresa = idEmpresa;
     cadastroComplementarEmpresa.idEmpresa = idEmpresa;
-    cadastroComplementarEmpresa.porcentagemDesconto = cadastroComplementarEmpresaDto.porcentagemDesconto || 0;
+    cadastroComplementarEmpresa.porcentagemDesconto = Number(cadastroComplementarEmpresaDto.porcentagemDesconto || 0);
     cadastroComplementarEmpresa.scannerProprio = cadastroComplementarEmpresaDto.scannerProprio;
     cadastroComplementarEmpresa.utilizaInterfaces = cadastroComplementarEmpresaDto.utilizaInterfaces;
-    cadastroComplementarEmpresa.diaPagamento = cadastroComplementarEmpresaDto.diaPagamento;
-    cadastroComplementarEmpresa.tipoPagamento = cadastroComplementarEmpresaDto.tipoPagamento;
+    cadastroComplementarEmpresa.diaPagamento = cadastroComplementarEmpresaDto.diaPagamento ?? cadastroExistente?.diaPagamento;
+    cadastroComplementarEmpresa.tipoPagamento = cadastroComplementarEmpresaDto.tipoPagamento ?? cadastroExistente?.tipoPagamento;
     cadastroComplementarEmpresa.ativo = 1;
     cadastroComplementarEmpresa.idUsuarioCadastro = currentUser.user.idUsuario;
-    cadastroComplementarEmpresa.idTabelaPrecoProduto = cadastroComplementarEmpresaDto.idTabelaPrecoProduto;
+    cadastroComplementarEmpresa.idTabelaPrecoProduto = idTabelaPrecoProduto;
 
-    const cadastroComplementar = this.cadastroComplementarEmpresaRepository.salvaCadastroComplementar(cadastroComplementarEmpresa);
+    const cadastroComplementar = await this.cadastroComplementarEmpresaRepository.salvaCadastroComplementar(cadastroComplementarEmpresa);
     this.cacheCadastro.delete(idEmpresa);
 
     await this.produtoEmpresaService.sincronizarProdutosEmpresa(currentUser, idEmpresa, cadastroComplementarEmpresaDto.produtos);
@@ -71,10 +84,13 @@ export class CadastroComplementarEmpresaService {
     //   this.corEmpresaService.removeCorEmpresa(idEmpresa, []);
     // }
 
+    const dentistasValidos = (cadastroComplementarEmpresaDto.dentistas || []).filter(
+      (dentista) => (dentista?.nome || '').trim() !== '' || (dentista?.email || '').trim() !== ''
+    );
     const dentistasCadastrados = await this.dentistaService.buscaDentistaPorEmpresaId(idEmpresa.toString());
-    if (cadastroComplementarEmpresaDto.dentistas?.length) {
+    if (dentistasValidos.length) {
 
-      for await (const dentista of cadastroComplementarEmpresaDto.dentistas) {
+      for await (const dentista of dentistasValidos) {
         const dentistaCadastrado = this.findDentista(dentistasCadastrados, dentista.email);
         dentista.idEmpresa = idEmpresa.toString();
         dentista.idDentista = dentistaCadastrado && dentistaCadastrado.idDentista;
@@ -88,7 +104,7 @@ export class CadastroComplementarEmpresaService {
       }
 
       const dentistasParaRemoverEmpresa = dentistasCadastrados.filter(dentistaCadastrado => {
-        return !cadastroComplementarEmpresaDto.dentistas.some(dentistaCadastroComplementar => dentistaCadastrado.email === dentistaCadastroComplementar.email);
+        return !dentistasValidos.some(dentistaCadastroComplementar => dentistaCadastrado.email === dentistaCadastroComplementar.email);
       });
 
       for await (const dentistaRemover of dentistasParaRemoverEmpresa) {
