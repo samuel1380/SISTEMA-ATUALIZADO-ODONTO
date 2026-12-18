@@ -1071,9 +1071,12 @@ export class TrabalhoService {
     osData.itens = itens;
 
     // Recalcula o valor total da Ordem de Serviço com base na nova lista de itens.
-    const valorTotal = osData.itens
-      .filter((item) => item.status !== StatusOrdemServicoItem.DEVOLVIDO)
-      .reduce((total, item) => total + item.valorTotal, 0);
+    // Trabalhos cancelados sempre devem permanecer zerados (serviços e componentes).
+    const valorTotal = trabalho.status === StatusTrabalho.CANCELADO
+      ? 0
+      : osData.itens
+          .filter((item) => item.status !== StatusOrdemServicoItem.DEVOLVIDO)
+          .reduce((total, item) => total + item.valorTotal, 0);
     
     osData.valorTotal = valorTotal;
 
@@ -1237,9 +1240,11 @@ export class TrabalhoService {
 
       const itens = this.calculaItensOrdemServico(currentUser.user.idUsuario, trabalho, cadastroComplementar, tabelaPrecoProduto, osData.itens ?? [], trabalho.status);
       osData.itens = itens;
-      osData.valorTotal = itens
-        .filter((item) => item.status !== StatusOrdemServicoItem.DEVOLVIDO)
-        .reduce((total, item) => total + item.valorTotal, 0);
+      osData.valorTotal = trabalho.status === StatusTrabalho.CANCELADO
+        ? 0
+        : itens
+            .filter((item) => item.status !== StatusOrdemServicoItem.DEVOLVIDO)
+            .reduce((total, item) => total + item.valorTotal, 0);
       ordensToSave.push(osData);
     }
 
@@ -1280,6 +1285,13 @@ export class TrabalhoService {
       );
       if (!jaIncluso) {
         itens.push(devolvido);
+      }
+    }
+
+    if (statusTrabalho === StatusTrabalho.CANCELADO) {
+      for (const item of itens) {
+        item.valor = 0;
+        item.valorTotal = 0;
       }
     }
 

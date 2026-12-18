@@ -461,15 +461,21 @@ let FaturaService = FaturaService_1 = class FaturaService {
         let valorTotalCalculado = 0;
         let itensAtualizados = 0;
         const idsItensParaZerar = [];
+        const idsOsParaZerar = new Set();
         for (const itemRaw of itensComTrabalho) {
             const statusTrabalho = itemRaw.trabalho_status;
             const statusItem = itemRaw.item_status;
             const valor = Number(itemRaw.item_valor);
+            const valorTotalItem = Number((_a = itemRaw.item_valorTotal) !== null && _a !== void 0 ? _a : 0);
             const quantidade = Number(itemRaw.item_quantidade);
             const quantidadeDevolvida = Number(itemRaw.item_quantidadeDevolvida || 0);
             const idItem = itemRaw.item_idOrdemServicoItem;
+            const idOs = itemRaw.item_idOrdemServico;
             if (statusTrabalho === trabalho_entity_1.StatusTrabalho.CANCELADO) {
-                if (valor !== 0) {
+                if (idOs != null) {
+                    idsOsParaZerar.add(Number(idOs));
+                }
+                if (valor !== 0 || valorTotalItem !== 0) {
                     idsItensParaZerar.push(idItem);
                 }
             }
@@ -478,7 +484,7 @@ let FaturaService = FaturaService_1 = class FaturaService {
                 continue;
             }
             else if (statusItem === ordemServicoItem_entity_1.StatusOrdemServicoItem.DEVOLVIDO) {
-                if (valor !== 0 || Number((_a = itemRaw.item_valorTotal) !== null && _a !== void 0 ? _a : 0) !== 0) {
+                if (valor !== 0 || valorTotalItem !== 0) {
                     idsItensParaZerar.push(idItem);
                 }
                 continue;
@@ -491,9 +497,25 @@ let FaturaService = FaturaService_1 = class FaturaService {
                 valorTotalCalculado += valor * quantidadeCobravel;
             }
         }
+        const osCanceladasComValor = await osRepo
+            .createQueryBuilder('os')
+            .innerJoin('TbTrabalho', 'trabalho', 'trabalho.idTrabalho = os.idTrabalho')
+            .select('os.idOrdemServico', 'idOrdemServico')
+            .where('os.idFatura = :idFatura', { idFatura })
+            .andWhere('trabalho.status = :cancelado', { cancelado: trabalho_entity_1.StatusTrabalho.CANCELADO })
+            .andWhere('os.valorTotal != 0')
+            .getRawMany();
+        for (const row of osCanceladasComValor) {
+            if (row.idOrdemServico != null) {
+                idsOsParaZerar.add(Number(row.idOrdemServico));
+            }
+        }
         if (idsItensParaZerar.length > 0) {
             await osItemRepo.update({ idOrdemServicoItem: (0, typeorm_2.In)(idsItensParaZerar) }, { valor: 0, valorTotal: 0 });
             itensAtualizados = idsItensParaZerar.length;
+        }
+        if (idsOsParaZerar.size > 0) {
+            await osRepo.update({ idOrdemServico: (0, typeorm_2.In)(Array.from(idsOsParaZerar)) }, { valorTotal: 0 });
         }
         fatura.valorTotalBruto = valorTotalCalculado;
         const desconto = Number(fatura.desconto || 0);
@@ -517,8 +539,13 @@ let FaturaService = FaturaService_1 = class FaturaService {
     }
     async recalcularFatura(idFatura) {
         const fatura = await this.faturaRepository.findOneBy({ idFatura });
-        if ((fatura === null || fatura === void 0 ? void 0 : fatura.status) === fatura_entity_1.StatusFatura.PAGA) {
-            this.logger.log(`[Fatura ${idFatura}] Fatura paga não é recalculada.`);
+        if (!fatura) {
+            throw new common_1.NotFoundException(`Fatura com ID ${idFatura} não encontrada.`);
+        }
+        if (fatura.status === fatura_entity_1.StatusFatura.PAGA ||
+            fatura.status === fatura_entity_1.StatusFatura.FECHADA ||
+            fatura.status === fatura_entity_1.StatusFatura.CANCELADA) {
+            this.logger.log(`[Fatura ${idFatura}] Fatura com status ${fatura.status} não é recalculada.`);
             return this.buscarFaturaPorId(idFatura);
         }
         this.logger.log(`[Fatura ${idFatura}] Iniciando recálculo de preços...`);
@@ -916,8 +943,9 @@ let FaturaService = FaturaService_1 = class FaturaService {
                             }
                             continue;
                         }
-                        const valorUnitario = Number(item.valor);
-                        const valorTotalCalculado = valorUnitario * quantidadeParaCobrar;
+                        const trabalhoCancelado = (trabalho === null || trabalho === void 0 ? void 0 : trabalho.status) === trabalho_entity_1.StatusTrabalho.CANCELADO;
+                        const valorUnitario = trabalhoCancelado ? 0 : Number(item.valor);
+                        const valorTotalCalculado = trabalhoCancelado ? 0 : valorUnitario * quantidadeParaCobrar;
                         const baseInfo = {
                             idTrabalho: (_j = trabalho === null || trabalho === void 0 ? void 0 : trabalho.idTrabalho) !== null && _j !== void 0 ? _j : os.idTrabalho,
                             dataConclusao: (_k = trabalho === null || trabalho === void 0 ? void 0 : trabalho.dataConclusao) !== null && _k !== void 0 ? _k : null,
@@ -1452,7 +1480,11 @@ let FaturaService = FaturaService_1 = class FaturaService {
             if (!fatura) {
                 throw new common_1.NotFoundException(`Fatura com ID ${idFatura} não encontrada.`);
             }
-            const statusPermitidos = [fatura_entity_1.StatusFatura.PAGA, fatura_entity_1.StatusFatura.PAGA_PARCIALMENTE];
+            const statusPermitidos = [
+                fatura_entity_1.StatusFatura.FECHADA,
+                fatura_entity_1.StatusFatura.PAGA,
+                fatura_entity_1.StatusFatura.PAGA_PARCIALMENTE,
+            ];
             if (!statusPermitidos.includes(fatura.status)) {
                 if (fatura.status === fatura_entity_1.StatusFatura.CANCELADA) {
                     throw new common_1.BadRequestException('Fatura cancelada não pode ser reaberta.');
@@ -1460,7 +1492,7 @@ let FaturaService = FaturaService_1 = class FaturaService {
                 if (fatura.status === fatura_entity_1.StatusFatura.AGUARDANDO_DEVOLUCAO) {
                     throw new common_1.BadRequestException('Fatura com devolução pendente não pode ser reaberta.');
                 }
-                throw new common_1.BadRequestException(`Apenas faturas pagas ou parcialmente pagas podem ser reabertas. Status atual: ${fatura.status}`);
+                throw new common_1.BadRequestException(`Apenas faturas fechadas, pagas ou parcialmente pagas podem ser reabertas. Status atual: ${fatura.status}`);
             }
             await this.cancelarLancamentosDaFatura(manager, idFatura);
             await this.estornarMovimentacoesPagamentoItensDaFatura(manager, idFatura);
@@ -1474,13 +1506,24 @@ let FaturaService = FaturaService_1 = class FaturaService {
             if (ordensDeServico.length > 0) {
                 const idsOs = ordensDeServico.map((os) => os.idOrdemServico);
                 const idsTrabalhos = new Set(ordensDeServico.map((os) => os.idTrabalho));
-                await osItemRepo.update({ idOrdemServico: (0, typeorm_2.In)(idsOs) }, { status: ordemServicoItem_entity_1.StatusOrdemServicoItem.FATURADO, valorPago: 0 });
+                await osItemRepo.update({
+                    idOrdemServico: (0, typeorm_2.In)(idsOs),
+                    status: (0, typeorm_2.Not)((0, typeorm_2.In)([
+                        ordemServicoItem_entity_1.StatusOrdemServicoItem.DEVOLVIDO,
+                        ordemServicoItem_entity_1.StatusOrdemServicoItem.DEVOLUCAO_SOLICITADA,
+                        ordemServicoItem_entity_1.StatusOrdemServicoItem.CANCELADO,
+                    ])),
+                }, { status: ordemServicoItem_entity_1.StatusOrdemServicoItem.FATURADO, valorPago: 0 });
                 if (idsTrabalhos.size > 0) {
-                    await trabalhoRepo.update({ idTrabalho: (0, typeorm_2.In)(Array.from(idsTrabalhos)) }, { status: trabalho_entity_1.StatusTrabalho.ENVIADO });
+                    await trabalhoRepo.update({
+                        idTrabalho: (0, typeorm_2.In)(Array.from(idsTrabalhos)),
+                        status: trabalho_entity_1.StatusTrabalho.PAGAMENTO_RECEBIDO,
+                    }, { status: trabalho_entity_1.StatusTrabalho.ENVIADO });
                 }
             }
+            await this.recalcularFaturaComManager(manager, fatura.idFatura);
             this.logger.log(`Fatura #${idFatura} reaberta com sucesso.`);
-            return this.buscarFaturaPorId(fatura.idFatura);
+            return this.buscarFaturaPorIdComManager(manager, fatura.idFatura);
         });
     }
     async estornarMovimentacaoReabertura(manager, movOriginal, descricaoEstorno, idParcelaOrigem) {

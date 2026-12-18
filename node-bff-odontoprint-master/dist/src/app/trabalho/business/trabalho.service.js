@@ -812,9 +812,11 @@ let TrabalhoService = TrabalhoService_1 = class TrabalhoService {
         }
         const itens = this.calculaItensOrdemServico(currentUser.user.idUsuario, trabalho, cadastroComplementar, tabelaPrecoProduto, osData.itens, trabalho.status);
         osData.itens = itens;
-        const valorTotal = osData.itens
-            .filter((item) => item.status !== ordemServicoItem_entity_1.StatusOrdemServicoItem.DEVOLVIDO)
-            .reduce((total, item) => total + item.valorTotal, 0);
+        const valorTotal = trabalho.status === trabalho_entity_1.StatusTrabalho.CANCELADO
+            ? 0
+            : osData.itens
+                .filter((item) => item.status !== ordemServicoItem_entity_1.StatusOrdemServicoItem.DEVOLVIDO)
+                .reduce((total, item) => total + item.valorTotal, 0);
         osData.valorTotal = valorTotal;
         const osSalva = await this.ordemServicoService.cadastrar(currentUser, [osData]);
         const osSalvaCompleta = osSalva[0];
@@ -938,9 +940,11 @@ let TrabalhoService = TrabalhoService_1 = class TrabalhoService {
             }
             const itens = this.calculaItensOrdemServico(currentUser.user.idUsuario, trabalho, cadastroComplementar, tabelaPrecoProduto, (_b = osData.itens) !== null && _b !== void 0 ? _b : [], trabalho.status);
             osData.itens = itens;
-            osData.valorTotal = itens
-                .filter((item) => item.status !== ordemServicoItem_entity_1.StatusOrdemServicoItem.DEVOLVIDO)
-                .reduce((total, item) => total + item.valorTotal, 0);
+            osData.valorTotal = trabalho.status === trabalho_entity_1.StatusTrabalho.CANCELADO
+                ? 0
+                : itens
+                    .filter((item) => item.status !== ordemServicoItem_entity_1.StatusOrdemServicoItem.DEVOLVIDO)
+                    .reduce((total, item) => total + item.valorTotal, 0);
             ordensToSave.push(osData);
         }
         if (ordensToSave.length > 0) {
@@ -968,6 +972,12 @@ let TrabalhoService = TrabalhoService_1 = class TrabalhoService {
             const jaIncluso = itens.some((item) => item.idOrdemServicoItem === devolvido.idOrdemServicoItem);
             if (!jaIncluso) {
                 itens.push(devolvido);
+            }
+        }
+        if (statusTrabalho === trabalho_entity_1.StatusTrabalho.CANCELADO) {
+            for (const item of itens) {
+                item.valor = 0;
+                item.valorTotal = 0;
             }
         }
         return itens;

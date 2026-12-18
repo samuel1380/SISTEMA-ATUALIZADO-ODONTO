@@ -62,7 +62,7 @@ export class FaturaController {
         return this.faturaService.buscarFaturaPorId(id);
     }
 
-    @Roles('admin')
+    @Roles('admin', 'financeiro')
     @Get(':id/detalhamento-impressao')
     obterResumoImpressao(
         @Param('id', ParseIntPipe) id: number,
@@ -81,7 +81,7 @@ export class FaturaController {
         return this.faturaService.obterResumoImpressaoFaturasPorCompetencia(competenciaFormatada, idEmpresa);
     }
 
-    @Roles('admin')
+    @Roles('admin', 'financeiro')
     @Post(':id/fechar')
     fecharFatura(
         @Param('id', ParseIntPipe) id: number
@@ -89,7 +89,7 @@ export class FaturaController {
         return this.faturaService.fecharFatura(id);
     }
 
-    @Roles('admin')
+    @Roles('admin', 'financeiro')
     @Post(':id/recalcular')
     recalcularFatura(
         @Param('id', ParseIntPipe) id: number
@@ -165,7 +165,7 @@ export class FaturaController {
         return this.faturaService.lancarValorFatura(id, dto);
     }
 
-    @Roles('admin')
+    @Roles('admin', 'financeiro')
     @Post(':id/reabrir')
     reabrirFatura(@Param('id', ParseIntPipe) id: number) {
         return this.faturaService.reabrirFatura(id);

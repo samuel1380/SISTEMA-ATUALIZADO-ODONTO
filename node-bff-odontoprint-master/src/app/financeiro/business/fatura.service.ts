@@ -639,19 +639,25 @@ export class FaturaService {
     let valorTotalCalculado = 0;
     let itensAtualizados = 0;
     const idsItensParaZerar: number[] = [];
+    const idsOsParaZerar = new Set<number>();
 
     // Primeira passagem: identifica itens que precisam ser zerados e calcula o total
     for (const itemRaw of itensComTrabalho) {
       const statusTrabalho = itemRaw.trabalho_status as StatusTrabalho;
       const statusItem = itemRaw.item_status as StatusOrdemServicoItem;
       const valor = Number(itemRaw.item_valor);
+      const valorTotalItem = Number(itemRaw.item_valorTotal ?? 0);
       const quantidade = Number(itemRaw.item_quantidade);
       const quantidadeDevolvida = Number(itemRaw.item_quantidadeDevolvida || 0);
       const idItem = itemRaw.item_idOrdemServicoItem;
+      const idOs = itemRaw.item_idOrdemServico;
 
       if (statusTrabalho === StatusTrabalho.CANCELADO) {
-        // Se o trabalho está cancelado, marca TODOS os itens (serviços e componentes) para zerar
-        if (valor !== 0) {
+        // Se o trabalho está cancelado, marca TODOS os itens (serviços e componentes) e a OS para zerar
+        if (idOs != null) {
+          idsOsParaZerar.add(Number(idOs));
+        }
+        if (valor !== 0 || valorTotalItem !== 0) {
           idsItensParaZerar.push(idItem);
         }
         // Itens de trabalhos cancelados não entram no cálculo
@@ -662,7 +668,7 @@ export class FaturaService {
         );
         continue;
       } else if (statusItem === StatusOrdemServicoItem.DEVOLVIDO) {
-        if (valor !== 0 || Number(itemRaw.item_valorTotal ?? 0) !== 0) {
+        if (valor !== 0 || valorTotalItem !== 0) {
           idsItensParaZerar.push(idItem);
         }
         continue;
@@ -675,6 +681,21 @@ export class FaturaService {
       }
     }
 
+    // Garante zeramento também de OS canceladas que eventualmente não tenham itens na consulta acima
+    const osCanceladasComValor = await osRepo
+      .createQueryBuilder('os')
+      .innerJoin('TbTrabalho', 'trabalho', 'trabalho.idTrabalho = os.idTrabalho')
+      .select('os.idOrdemServico', 'idOrdemServico')
+      .where('os.idFatura = :idFatura', { idFatura })
+      .andWhere('trabalho.status = :cancelado', { cancelado: StatusTrabalho.CANCELADO })
+      .andWhere('os.valorTotal != 0')
+      .getRawMany<{ idOrdemServico: number }>();
+    for (const row of osCanceladasComValor) {
+      if (row.idOrdemServico != null) {
+        idsOsParaZerar.add(Number(row.idOrdemServico));
+      }
+    }
+
     // Segunda passagem: atualiza todos os itens (serviços e componentes) que precisam ser zerados
     if (idsItensParaZerar.length > 0) {
       await osItemRepo.update(
@@ -682,6 +703,14 @@ export class FaturaService {
         { valor: 0, valorTotal: 0 }
       );
       itensAtualizados = idsItensParaZerar.length;
+    }
+
+    // Atualiza o valorTotal na TbOrdemServico para OS de trabalhos cancelados
+    if (idsOsParaZerar.size > 0) {
+      await osRepo.update(
+        { idOrdemServico: In(Array.from(idsOsParaZerar)) },
+        { valorTotal: 0 }
+      );
     }
 
     // Salva o valor total bruto (antes do desconto)
@@ -715,8 +744,15 @@ export class FaturaService {
    */
   async recalcularFatura(idFatura: number): Promise<Fatura> {
     const fatura = await this.faturaRepository.findOneBy({ idFatura });
-    if (fatura?.status === StatusFatura.PAGA) {
-      this.logger.log(`[Fatura ${idFatura}] Fatura paga não é recalculada.`);
+    if (!fatura) {
+      throw new NotFoundException(`Fatura com ID ${idFatura} não encontrada.`);
+    }
+    if (
+      fatura.status === StatusFatura.PAGA ||
+      fatura.status === StatusFatura.FECHADA ||
+      fatura.status === StatusFatura.CANCELADA
+    ) {
+      this.logger.log(`[Fatura ${idFatura}] Fatura com status ${fatura.status} não é recalculada.`);
       return this.buscarFaturaPorId(idFatura);
     }
 
@@ -1277,8 +1313,9 @@ export class FaturaService {
               continue;
             }
 
-            const valorUnitario = Number(item.valor);
-            const valorTotalCalculado = valorUnitario * quantidadeParaCobrar;
+            const trabalhoCancelado = trabalho?.status === StatusTrabalho.CANCELADO;
+            const valorUnitario = trabalhoCancelado ? 0 : Number(item.valor);
+            const valorTotalCalculado = trabalhoCancelado ? 0 : valorUnitario * quantidadeParaCobrar;
 
             const baseInfo = {
               idTrabalho: trabalho?.idTrabalho ?? os.idTrabalho,
@@ -2096,7 +2133,11 @@ export class FaturaService {
         throw new NotFoundException(`Fatura com ID ${idFatura} não encontrada.`);
       }
 
-      const statusPermitidos = [StatusFatura.PAGA, StatusFatura.PAGA_PARCIALMENTE];
+      const statusPermitidos = [
+        StatusFatura.FECHADA,
+        StatusFatura.PAGA,
+        StatusFatura.PAGA_PARCIALMENTE,
+      ];
       if (!statusPermitidos.includes(fatura.status)) {
         if (fatura.status === StatusFatura.CANCELADA) {
           throw new BadRequestException('Fatura cancelada não pode ser reaberta.');
@@ -2105,7 +2146,7 @@ export class FaturaService {
           throw new BadRequestException('Fatura com devolução pendente não pode ser reaberta.');
         }
         throw new BadRequestException(
-          `Apenas faturas pagas ou parcialmente pagas podem ser reabertas. Status atual: ${fatura.status}`,
+          `Apenas faturas fechadas, pagas ou parcialmente pagas podem ser reabertas. Status atual: ${fatura.status}`,
         );
       }
 
@@ -2124,21 +2165,39 @@ export class FaturaService {
         const idsOs = ordensDeServico.map((os) => os.idOrdemServico);
         const idsTrabalhos = new Set(ordensDeServico.map((os) => os.idTrabalho));
 
+        // Preserva itens DEVOLVIDO, DEVOLUCAO_SOLICITADA e CANCELADO ao reabrir a fatura
         await osItemRepo.update(
-          { idOrdemServico: In(idsOs) },
+          {
+            idOrdemServico: In(idsOs),
+            status: Not(
+              In([
+                StatusOrdemServicoItem.DEVOLVIDO,
+                StatusOrdemServicoItem.DEVOLUCAO_SOLICITADA,
+                StatusOrdemServicoItem.CANCELADO,
+              ]),
+            ),
+          },
           { status: StatusOrdemServicoItem.FATURADO, valorPago: 0 },
         );
 
+        // Reverte para ENVIADO apenas trabalhos que estavam em PAGAMENTO_RECEBIDO,
+        // preservando trabalhos CANCELADO e ENVIADO_PROVA intactos.
         if (idsTrabalhos.size > 0) {
           await trabalhoRepo.update(
-            { idTrabalho: In(Array.from(idsTrabalhos)) },
+            {
+              idTrabalho: In(Array.from(idsTrabalhos)),
+              status: StatusTrabalho.PAGAMENTO_RECEBIDO,
+            },
             { status: StatusTrabalho.ENVIADO },
           );
         }
       }
 
+      // Recalcula totais e garante zeramento de eventuais trabalhos cancelados vinculados à fatura
+      await this.recalcularFaturaComManager(manager, fatura.idFatura);
+
       this.logger.log(`Fatura #${idFatura} reaberta com sucesso.`);
-      return this.buscarFaturaPorId(fatura.idFatura);
+      return this.buscarFaturaPorIdComManager(manager, fatura.idFatura);
     });
   }
 

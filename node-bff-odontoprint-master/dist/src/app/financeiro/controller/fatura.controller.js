@@ -151,7 +151,7 @@ __decorate([
     __metadata("design:returntype", void 0)
 ], FaturaController.prototype, "buscarFaturaPorId", null);
 __decorate([
-    (0, node_arqt_base_gerenciador_usuarios_1.Roles)('admin'),
+    (0, node_arqt_base_gerenciador_usuarios_1.Roles)('admin', 'financeiro'),
     (0, common_1.Get)(':id/detalhamento-impressao'),
     __param(0, (0, common_1.Param)('id', common_1.ParseIntPipe)),
     __metadata("design:type", Function),
@@ -168,7 +168,7 @@ __decorate([
     __metadata("design:returntype", void 0)
 ], FaturaController.prototype, "obterResumoImpressaoPorCompetencia", null);
 __decorate([
-    (0, node_arqt_base_gerenciador_usuarios_1.Roles)('admin'),
+    (0, node_arqt_base_gerenciador_usuarios_1.Roles)('admin', 'financeiro'),
     (0, common_1.Post)(':id/fechar'),
     __param(0, (0, common_1.Param)('id', common_1.ParseIntPipe)),
     __metadata("design:type", Function),
@@ -176,7 +176,7 @@ __decorate([
     __metadata("design:returntype", void 0)
 ], FaturaController.prototype, "fecharFatura", null);
 __decorate([
-    (0, node_arqt_base_gerenciador_usuarios_1.Roles)('admin'),
+    (0, node_arqt_base_gerenciador_usuarios_1.Roles)('admin', 'financeiro'),
     (0, common_1.Post)(':id/recalcular'),
     __param(0, (0, common_1.Param)('id', common_1.ParseIntPipe)),
     __metadata("design:type", Function),
@@ -258,7 +258,7 @@ __decorate([
     __metadata("design:returntype", void 0)
 ], FaturaController.prototype, "lancarValorFatura", null);
 __decorate([
-    (0, node_arqt_base_gerenciador_usuarios_1.Roles)('admin'),
+    (0, node_arqt_base_gerenciador_usuarios_1.Roles)('admin', 'financeiro'),
     (0, common_1.Post)(':id/reabrir'),
     __param(0, (0, common_1.Param)('id', common_1.ParseIntPipe)),
     __metadata("design:type", Function),
